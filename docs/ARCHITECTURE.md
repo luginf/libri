@@ -1,6 +1,7 @@
 # Architecture
 
-One Android app in Kotlin, for Android 13 and up. No web view.
+One Android app in Kotlin, for Android 11 and up. No web view. Before 13 there are no runtime shaders: pages are drawn on their paper with
+no ink, and the kit's shadows are plain. On 11 words are drawn a letter at a time as text (`TextPieces`), as it gives no glyphs out.
 
 ## Modules
 

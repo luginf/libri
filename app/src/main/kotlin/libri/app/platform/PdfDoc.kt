@@ -24,8 +24,8 @@ import java.io.IOException
 
 /**
  * A PDF through Android's own PDF code (PDFium). From Android 15 its PdfRenderer gives the pictures, the page text,
- * search, selection and some links. On Android 13 and 14 the phone's PDF module, once updated (SDK extension 13), gives
- * the same through PdfRendererPreV; without that update PdfRenderer gives the pictures alone, and the page text, search,
+ * search, selection and some links. On Android 12 to 14 the phone's PDF module, once updated (SDK extension 13), gives
+ * the same through PdfRendererPreV; without that update, and on Android 11, PdfRenderer gives the pictures alone, and the page text, search,
  * selection and web addresses are read from the file by the engine ([PdfText]). The contents list and most links come
  * from the engine's own readers (PdfOutline, PdfLinks), as the platform gives none for many files. The renderer opens
  * one page at a time, so every call is made on the reading thread and holds this object's lock; the page last opened
@@ -35,10 +35,10 @@ import java.io.IOException
 class PdfDoc(private val descriptor: ParcelFileDescriptor, source: ByteSource) {
     private var renderer: PdfRenderer? = null
     private var shown: PdfRenderer.Page? = null
-    /** Android 13 and 14 with the PDF module updated: the renderer, in place of [renderer]. */
+    /** Android 12 to 14 with the PDF module updated: the renderer, in place of [renderer]. */
     private var preV: PdfRendererPreV? = null
     private var shownPreV: PdfRendererPreV.Page? = null
-    /** Android 13 and 14 without that update: the page text, read by the engine. */
+    /** Android 12 to 14 without that update: the page text, read by the engine. */
     private val engineText: PdfText?
     private val sizes = HashMap<Int, FloatArray>()
 
@@ -133,7 +133,7 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor, source: ByteSource) {
         else -> engineText?.select(page, x0, y0, x1, y1)?.let(::matchOf)
     }
 
-    /** Whether the engine, reading the page's text itself, found glyphs that give no words (Android 13 and 14's way). */
+    /** Whether the engine, reading the page's text itself, found glyphs that give no words (Android 11 to 14's way). */
     @Synchronized
     fun unread(page: Int): Boolean = engineText?.unread(page) ?: false
 
@@ -179,11 +179,11 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor, source: ByteSource) {
     }
 
     // Written out as lint knows it, so lint sees the calls under it checked.
-    private fun hasS13(): Boolean = SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
+    private fun hasS13(): Boolean = Build.VERSION.SDK_INT >= 31 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
     companion object {
         /** The phone's PDF module's update (SDK extension S), 0 when it has none. */
-        fun sExtension(): Int = SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S)
+        fun sExtension(): Int = if (Build.VERSION.SDK_INT >= 31) SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) else 0
 
         /** Which way this phone draws and reads a PDF, for Report a problem: PdfDoc's three. */
         fun way(): Int = when {
@@ -194,9 +194,9 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor, source: ByteSource) {
 
         /** Android 15 and up: PdfRenderer, its text too. */
         const val WAY_PLATFORM = 0
-        /** Android 13 and 14 with the PDF module updated: PdfRendererPreV, its text too. */
+        /** Android 12 to 14 with the PDF module updated: PdfRendererPreV, its text too. */
         const val WAY_UPDATED = 1
-        /** Android 13 and 14 without it: PdfRenderer's pictures, the text read by the engine. */
+        /** Android 12 to 14 without it: PdfRenderer's pictures, the text read by the engine. */
         const val WAY_ENGINE_TEXT = 2
     }
 
@@ -228,7 +228,7 @@ class PdfDoc(private val descriptor: ParcelFileDescriptor, source: ByteSource) {
     }
 
     /**
-     * PdfRendererPreV, the updated PDF module's renderer on Android 13 and 14. Its text, search, selection and links are
+     * PdfRendererPreV, the updated PDF module's renderer on Android 12 to 14. Its text, search, selection and links are
      * [Api35]'s, made the same way: its page shares no class with PdfRenderer's, and each is held to its own version check.
      */
     @RequiresExtension(extension = Build.VERSION_CODES.S, version = 13)

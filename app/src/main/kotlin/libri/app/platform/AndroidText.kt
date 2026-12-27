@@ -9,11 +9,13 @@ import android.graphics.fonts.FontFamily
 import android.graphics.fonts.FontStyle
 import android.graphics.text.TextRunShaper
 import android.os.Build
+import androidx.annotation.RequiresApi
 import libri.engine.text.FaceMetrics
 import libri.engine.text.FontTables
 import libri.engine.text.Fonts
 import libri.engine.text.GlyphBuffer
 import libri.engine.text.Shaper
+import libri.engine.text.TextPieces
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.CRC32
@@ -27,10 +29,21 @@ import java.util.zip.CRC32
  * positions divide into em exactly. A char's advance comes from the glyphs' positions where a word shapes one glyph to a
  * char, else from Paint.getTextRunAdvances. [shape] and [metrics] run on several threads at once, each with its own
  * Paint and buffers; the face tables are under one lock. [draw] runs on the main thread.
+ *
+ * Android 11 gives no glyphs out (TextRunShaper came with 12). There a "glyph" is a piece of the word instead, a letter
+ * or letters drawn as one (TextPieces): its id is the piece's number in [pieces], its face the asking face itself, and
+ * the pen draws it as text ([Piece]), the phone falling back and slanting as it does for any text.
  */
 class AndroidText : Fonts, Shaper {
     /** What the pen needs to draw glyphs of one face. */
     class Draw(@JvmField val font: Font, @JvmField val fakeBold: Boolean, @JvmField val fakeItalic: Boolean, @JvmField val heavier: Float = 0f)
+
+    /** Android 11: what the pen needs to draw the pieces of one asking face. */
+    class PieceFace(@JvmField val typeface: Typeface?, @JvmField val feature: String?, @JvmField val heavier: Float)
+
+    /** Android 11: a piece of a word, drawn as text. */
+    class Piece(@JvmField val text: CharArray, @JvmField val rtl: Boolean)
+    private val pieces = TextPieces { text, rtl -> Piece(text, rtl) }
 
     private class Shipped(val weight: Int, val italic: Boolean, val face: Int)
     private data class DrawKey(val font: Font, val fakeBold: Boolean, val fakeItalic: Boolean, val heavier: Float)
@@ -350,60 +363,98 @@ class AndroidText : Fonts, Shaper {
             if (k.feature != feature) { paint.fontFeatureSettings = feature; k.feature = feature }
             k.face = face
         }
-        val heavier = k.heavier
-        // Android 13 and 14 do not say which glyphs the phone makes bold or slanted itself: it does so, as from 15, when
-        // the face asks for a weight of 600 or more and the font is 200 lighter, or asks for italic and the font is upright.
-        val askedWeight = if (Build.VERSION.SDK_INT < 35) paint.typeface?.weight ?: 400 else 0
-        val askedItalic = if (Build.VERSION.SDK_INT < 35) paint.typeface?.isItalic == true else false
-        val glyphs = TextRunShaper.shapeTextRun(text, start, count, start, count, 0f, 0f, rtl, paint)
-        val n = glyphs.glyphCount()
-        if (k.xs.size < n) k.xs = FloatArray(n * 2)
-        // The glyphs of a run mostly come from one font: its drawing face is looked up again only when the font changes.
-        for (i in 0 until n) {
-            val font = glyphs.getFont(i)
-            val bold = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeBold(i)
-                else askedWeight >= 600 && askedWeight - font.style.weight >= 200
-            val italic = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeItalic(i)
-                else askedItalic && font.style.slant != FontStyle.FONT_SLANT_ITALIC
-            val source = font.sourceIdentifier
-            val ttc = font.ttcIndex
-            if (face != k.lastFace || source != k.lastSource || ttc != k.lastTtc || bold != k.lastBold || italic != k.lastItalic) {
-                // The asking face fixes the instance of its own fonts (their weight and optical size); a fallback font is one
-                // instance. So the face, the file and the fakes name the drawing face.
-                val key = FontKey(face, source, ttc, bold, italic)
-                k.lastDrawn = drawByKey[key] ?: synchronized(lock) { drawFace(font, bold, italic, heavier) }.also { drawByKey[key] = it }
-                k.lastFace = face; k.lastSource = source; k.lastTtc = ttc; k.lastBold = bold; k.lastItalic = italic
-            }
-            val x = glyphs.getGlyphX(i)
-            k.xs[i] = x
-            out.add(glyphs.getGlyphId(i), x / EM, glyphs.getGlyphY(i) / EM, k.lastDrawn)
-        }
-        // Each char's advance: in a left-to-right word of one glyph per char (oneToOne), from the glyphs' x read above;
-        // other words are shaped a second time for them, which costs about as much as the shaping itself.
-        if (!rtl && n == count && oneToOne(text, start, end)) {
-            val xs = k.xs
-            for (i in 0 until n) {
-                val next = if (i + 1 < n) xs[i + 1] else glyphs.advance
-                out.advance((next - xs[i]) / EM)
-            }
-        } else {
-            if (k.advances.size < count) k.advances = FloatArray(count * 2)
-            paint.getTextRunAdvances(text, start, count, start, count, rtl, k.advances, 0)
-            for (i in 0 until count) out.advance(k.advances[i] / EM)
-        }
-        return glyphs.advance / EM
+        if (Build.VERSION.SDK_INT < 31) return shapePieces(k, text, start, count, rtl, out)
+        return Api31.shape(this, k, face, text, start, end, rtl, out)
     }
 
     /**
-     * Whether every char of text[start, end) is of the alphabets whose glyphs stand one to one for their chars in order
-     * (below U+0590: Latin, Greek, Cyrillic and their punctuation), none a combining mark, a soft hyphen or a surrogate.
+     * Android 11's way: the word's advances alone, from the phone (kerning and ligatures in them), and a piece for each
+     * letter that has one, where the advances before it put it.
      */
-    private fun oneToOne(text: CharArray, start: Int, end: Int): Boolean {
-        for (i in start until end) {
-            val c = text[i].code
-            if (c >= 0x0590 || c in 0x0300..0x036F || c == 0x00AD || c in 0x0483..0x0489) return false
+    private fun shapePieces(k: Tools, text: CharArray, start: Int, count: Int, rtl: Boolean, out: GlyphBuffer): Float {
+        if (k.advances.size < count) k.advances = FloatArray(count * 2)
+        val advances = k.advances
+        val total = k.paint.getTextRunAdvances(text, start, count, start, count, rtl, advances, 0)
+        pieces.cut(text, start, count, advances, rtl) { id, x -> out.add(id, x / EM, 0f) }
+        for (i in 0 until count) out.advance(advances[i] / EM)
+        return total / EM
+    }
+
+    /** Android 11: a piece by its id. Any thread. */
+    fun piece(id: Int): Piece? = pieces[id]
+
+    /** Android 11: how an asking face's pieces are drawn; null for a number that is not one. Main thread. */
+    fun pieceFace(face: Int): PieceFace? {
+        pieceFaces.getOrNull(face)?.let { return it }
+        return synchronized(lock) {
+            val typeface = typefaces.getOrNull(face) ?: return null
+            while (pieceFaces.size <= face) pieceFaces.add(null)
+            PieceFace(typeface, features[face], heavierOf[face] ?: 0f).also { pieceFaces[face] = it }
         }
-        return true
+    }
+    private val pieceFaces = ArrayList<PieceFace?>()
+
+    /** The glyphs themselves, from Android 12. Apart, so Android 11 never meets a class it does not have. */
+    @RequiresApi(31)
+    private object Api31 {
+        fun shape(of: AndroidText, k: Tools, face: Int, text: CharArray, start: Int, end: Int, rtl: Boolean, out: GlyphBuffer): Float {
+            val count = end - start
+            val paint = k.paint
+            val heavier = k.heavier
+            // Android 12 to 14 do not say which glyphs the phone makes bold or slanted itself: it does so, as from 15, when
+            // the face asks for a weight of 600 or more and the font is 200 lighter, or asks for italic and the font is upright.
+            val askedWeight = if (Build.VERSION.SDK_INT < 35) paint.typeface?.weight ?: 400 else 0
+            val askedItalic = if (Build.VERSION.SDK_INT < 35) paint.typeface?.isItalic == true else false
+            val glyphs = TextRunShaper.shapeTextRun(text, start, count, start, count, 0f, 0f, rtl, paint)
+            val n = glyphs.glyphCount()
+            if (k.xs.size < n) k.xs = FloatArray(n * 2)
+            // The glyphs of a run mostly come from one font: its drawing face is looked up again only when the font changes.
+            for (i in 0 until n) {
+                val font = glyphs.getFont(i)
+                val bold = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeBold(i)
+                    else askedWeight >= 600 && askedWeight - font.style.weight >= 200
+                val italic = if (Build.VERSION.SDK_INT >= 35) glyphs.getFakeItalic(i)
+                    else askedItalic && font.style.slant != FontStyle.FONT_SLANT_ITALIC
+                val source = font.sourceIdentifier
+                val ttc = font.ttcIndex
+                if (face != k.lastFace || source != k.lastSource || ttc != k.lastTtc || bold != k.lastBold || italic != k.lastItalic) {
+                    // The asking face fixes the instance of its own fonts (their weight and optical size); a fallback font is one
+                    // instance. So the face, the file and the fakes name the drawing face.
+                    val key = FontKey(face, source, ttc, bold, italic)
+                    k.lastDrawn = of.drawByKey[key] ?: synchronized(of.lock) { of.drawFace(font, bold, italic, heavier) }.also { of.drawByKey[key] = it }
+                    k.lastFace = face; k.lastSource = source; k.lastTtc = ttc; k.lastBold = bold; k.lastItalic = italic
+                }
+                val x = glyphs.getGlyphX(i)
+                k.xs[i] = x
+                out.add(glyphs.getGlyphId(i), x / EM, glyphs.getGlyphY(i) / EM, k.lastDrawn)
+            }
+            // Each char's advance: in a left-to-right word of one glyph per char (oneToOne), from the glyphs' x read above;
+            // other words are shaped a second time for them, which costs about as much as the shaping itself.
+            if (!rtl && n == count && oneToOne(text, start, end)) {
+                val xs = k.xs
+                for (i in 0 until n) {
+                    val next = if (i + 1 < n) xs[i + 1] else glyphs.advance
+                    out.advance((next - xs[i]) / EM)
+                }
+            } else {
+                if (k.advances.size < count) k.advances = FloatArray(count * 2)
+                paint.getTextRunAdvances(text, start, count, start, count, rtl, k.advances, 0)
+                for (i in 0 until count) out.advance(k.advances[i] / EM)
+            }
+            return glyphs.advance / EM
+        }
+
+        /**
+         * Whether every char of text[start, end) is of the alphabets whose glyphs stand one to one for their chars in order
+         * (below U+0590: Latin, Greek, Cyrillic and their punctuation), none a combining mark, a soft hyphen or a surrogate.
+         */
+        private fun oneToOne(text: CharArray, start: Int, end: Int): Boolean {
+            for (i in start until end) {
+                val c = text[i].code
+                if (c >= 0x0590 || c in 0x0300..0x036F || c == 0x00AD || c in 0x0483..0x0489) return false
+            }
+            return true
+        }
     }
 
     /** What to draw a glyph's face with, or null for a number that is not a drawing face. Main thread. */

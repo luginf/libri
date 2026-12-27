@@ -2,7 +2,7 @@
 
   <a href="https://github.com/Sadsnake1/libri/releases/latest"><img src="https://img.shields.io/github/v/release/Sadsnake1/libri?style=flat-square&labelColor=1a1a1a&color=8B5CF6" alt="Version"></a>
   <a href="https://github.com/Sadsnake1/libri/releases"><img src="https://img.shields.io/github/downloads/Sadsnake1/libri/total?style=flat-square&logo=github&logoColor=white&labelColor=1a1a1a&color=F59E0B" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/Android-13%2B-10B981?style=flat-square&logo=android&logoColor=white&labelColor=1a1a1a" alt="Android 13+">
+  <img src="https://img.shields.io/badge/Android-11%2B-10B981?style=flat-square&logo=android&logoColor=white&labelColor=1a1a1a" alt="Android 11+">
   <a href="https://github.com/Sadsnake1/libri/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-3B82F6?style=flat-square&logo=opensourceinitiative&logoColor=white&labelColor=1a1a1a" alt="MIT"></a>
   <img src="https://img.shields.io/badge/made%20with-%E2%99%A5-EC4899?style=flat-square&labelColor=1a1a1a" alt="Made with love">
 
@@ -73,7 +73,7 @@ The app itself uses just two: Media3, to play audiobooks, and ML Kit, to transla
 
 ## Install
 
-Grab the APK from [Releases](../../releases) and open it on your phone. Android 13 or newer.
+Grab the APK from [Releases](../../releases) and open it on your phone. Android 11 or newer. The inks need Android 13; before that, text is drawn plain on its paper.
 
 ## Special thanks
 

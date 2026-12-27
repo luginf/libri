@@ -17,7 +17,7 @@ android {
     defaultConfig {
         // The old app's id, kept so the update carries the reader's library over (docs/DATA.md).
         applicationId = "io.github.sadsnake1.libri"
-        minSdk = 33        // Android 13 and up: a call newer than 33 has a version check, 13 and 14 a way of their own
+        minSdk = 30        // Android 11 and up: a call newer than 30 has a version check, 11 to 14 a way of their own
         targetSdk = 37
         // Android installs an update only over a lower code, and updaters compare it. Above the old app's 1000
         // (android/version.properties) and above the 2000 that the earlier releases all carried.
@@ -84,7 +84,7 @@ android {
     // release is for phones (arm64-v8a), not ChromeOS's x86_64 (ChromeOsAbiSupport).
     lint {
         disable += listOf("AppCompatCustomView", "UseCompatLoadingForDrawables", "UseKtx", "ViewConstructor", "ChromeOsAbiSupport")
-        // A call newer than Android 13 (minSdk) with no check stops the release build: it would end Libri on 13 and 14
+        // A call newer than Android 11 (minSdk) with no check stops the release build: it would end Libri on 11 to 14
         // only, which no test on a newer phone shows. AppListCallsTest guards Java 21's list calls the same way.
         fatal += "NewApi"
     }

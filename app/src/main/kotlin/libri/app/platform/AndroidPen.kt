@@ -6,6 +6,8 @@ import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.graphics.RectF
+import android.os.Build
+import androidx.annotation.RequiresApi
 import libri.core.reader.NightPicture
 import libri.core.reader.PictureKind
 import libri.engine.render.Pen
@@ -51,17 +53,40 @@ class AndroidPen(private val text: AndroidText, private val pictures: Pictures) 
 
     override fun glyphs(face: Int, size: Float, color: Int, ids: IntArray, positions: FloatArray, start: Int, count: Int) {
         if (part == PICTURES) return
-        val draw = text.draw(face) ?: return
         paint.textSize = size
         paint.color = if (color == 0) textColor else color
+        if (Build.VERSION.SDK_INT < 31) pieces(face, size, ids, positions, start, count) else glyphs31(face, size, ids, positions, start, count)
+    }
+
+    /** Android 11: each glyph is a piece of a word, drawn as text at its place (AndroidText.Piece). */
+    private fun pieces(face: Int, size: Float, ids: IntArray, positions: FloatArray, start: Int, count: Int) {
+        val c = canvas ?: return
+        val draw = text.pieceFace(face) ?: return
+        paint.typeface = draw.typeface
+        if (paint.fontFeatureSettings != draw.feature) paint.fontFeatureSettings = draw.feature
+        heavier(size, draw.heavier)
+        for (i in start until start + count) {
+            val piece = text.piece(ids[i]) ?: continue
+            val n = piece.text.size
+            c.drawTextRun(piece.text, 0, n, 0, n, positions[i * 2], positions[i * 2 + 1], piece.rtl, paint)
+        }
+    }
+
+    @RequiresApi(31)
+    private fun glyphs31(face: Int, size: Float, ids: IntArray, positions: FloatArray, start: Int, count: Int) {
+        val draw = text.draw(face) ?: return
         paint.isFakeBoldText = draw.fakeBold
-        // A weight past what the font has: the glyphs drawn with a stroke round them (AndroidText.heavierOf).
-        if (draw.heavier > 0f) {
-            paint.style = Paint.Style.FILL_AND_STROKE
-            paint.strokeWidth = size * draw.heavier
-        } else paint.style = Paint.Style.FILL
+        heavier(size, draw.heavier)
         paint.textSkewX = if (draw.fakeItalic) -0.25f else 0f
         canvas?.drawGlyphs(ids, start, positions, start * 2, count, draw.font, paint)
+    }
+
+    /** A weight past what the font has: the glyphs drawn with a stroke round them (AndroidText.heavierOf). */
+    private fun heavier(size: Float, by: Float) {
+        if (by > 0f) {
+            paint.style = Paint.Style.FILL_AND_STROKE
+            paint.strokeWidth = size * by
+        } else paint.style = Paint.Style.FILL
     }
 
     /**

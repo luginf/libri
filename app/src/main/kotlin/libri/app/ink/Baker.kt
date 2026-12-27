@@ -15,12 +15,13 @@ import android.media.ImageReader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import libri.engine.book.Work
+import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.Executor
 
 /**
  * Renders a RenderNode into a picture on the graphics chip, off the main thread: from Android 14 through a
- * HardwareBufferRenderer, on Android 13 through a HardwareRenderer drawing into an ImageReader.
+ * HardwareBufferRenderer, on Android 11 to 13 through a HardwareRenderer drawing into an ImageReader.
  */
 internal object Baker {
     /**
@@ -83,7 +84,7 @@ internal object Baker {
         if (Build.VERSION.SDK_INT >= 34) Api34.draw(node, width, height) else Api33.draw(node, width, height)
 
     /**
-     * Android 13's way: a HardwareRenderer, not opaque, drawing into an ImageReader's sRGB buffers, so the pictures are
+     * The way before Android 14: a HardwareRenderer, not opaque, drawing into an ImageReader's sRGB buffers, so the pictures are
      * the same as [Api34]'s.
      */
     private object Api33 {
@@ -138,6 +139,17 @@ internal object Baker {
 
         fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
             val reader = readerOf(width, height, 1)
+            if (Build.VERSION.SDK_INT < 33) {
+                // Android 11 ends the app when a renderer's surface is taken away (setSurface(null)): one for each picture, let go whole.
+                val once = HardwareRenderer().apply { isOpaque = false }
+                try {
+                    once.setSurface(reader.surface)
+                    return renderWith(once, reader, node, width, height, keepImage = false)
+                } finally {
+                    once.destroy()
+                    reader.close()
+                }
+            }
             val renderer = drawRenderer ?: HardwareRenderer().apply { isOpaque = false }.also { drawRenderer = it }
             try {
                 renderer.setSurface(reader.surface)
@@ -150,7 +162,10 @@ internal object Baker {
         }
 
         /** A reader of sRGB buffers the graphics chip draws in; where the phone refuses the builder, one of the older call's. */
-        private fun readerOf(width: Int, height: Int, maxImages: Int): ImageReader = try {
+        private fun readerOf(width: Int, height: Int, maxImages: Int): ImageReader = if (Build.VERSION.SDK_INT < 33) {
+            // Read back by the processor, which waits for the graphics chip ([copied]).
+            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, maxImages, USAGE or HardwareBuffer.USAGE_CPU_READ_OFTEN)
+        } else try {
             ImageReader.Builder(width, height)
                 .setMaxImages(maxImages)
                 .setDefaultHardwareBufferFormat(HardwareBuffer.RGBA_8888)
@@ -179,6 +194,7 @@ internal object Baker {
                     image = reader.acquireLatestImage()
                 }
                 val acquired = image ?: return null
+                if (Build.VERSION.SDK_INT < 33) return try { copied(acquired, width, height) } finally { acquired.close() }
                 var handed = false
                 try {
                     // An empty (invalid) SyncFence means the buffer is already ready; SyncFence.await returns false on one.
@@ -202,6 +218,27 @@ internal object Baker {
                 root.discardDisplayList()
             }
         }
+    }
+
+    /**
+     * Before Android 13 an image does not say when the chip is done with it, so a buffer shown as it is could be half
+     * drawn. Its pixels are read instead, which waits for that, into a picture of their own.
+     */
+    private fun copied(image: Image, width: Int, height: Int): Bitmap {
+        val plane = image.planes[0]
+        val from = plane.buffer
+        val row = ByteArray(width * 4)
+        val packed = ByteBuffer.allocate(row.size * height)
+        for (y in 0 until height) {
+            from.position(y * plane.rowStride)
+            from.get(row)
+            packed.put(row)
+        }
+        packed.rewind()
+        val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(packed) }
+        val hardware = picture.copy(Bitmap.Config.HARDWARE, false) ?: return picture
+        picture.recycle()
+        return hardware
     }
 
     /** Android 14's way and later: a HardwareBufferRenderer drawing into a HardwareBuffer. */

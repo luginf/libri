@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Launch" parent="LaunchBase">
+        <!-- The opening screen's Libri, square at the top as in the app (the icon's artwork is rounded there). -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_libri</item>
+    </style>
+</resources>

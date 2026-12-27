@@ -3,12 +3,14 @@ package libri.app.shell
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,7 +23,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -114,10 +115,7 @@ class MainActivity : Activity() {
             windowInsets
         }
 
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-            // Nothing left to close: to the background like Home, so an audiobook keeps playing.
-            if (!screens.back()) moveTaskToBack(true)
-        }
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
 
         screens.push(LibraryScreen())
         // A book sent from another app, once: Recents and a restored process hand over the same intent again.
@@ -153,8 +151,7 @@ class MainActivity : Activity() {
     }
 
     private fun paintBars() {
-        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.insetsController?.setSystemBarsAppearance(if (app.palette.dark) 0 else light, light)
+        AndroidSystem.barIcons(window, !app.palette.dark, !app.palette.dark)
         // No scrim, asked again here: some of Android's own steps set it back.
         window.isNavigationBarContrastEnforced = false
         window.isStatusBarContrastEnforced = false
@@ -235,10 +232,18 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Nothing left to close: to the background like Home, so an audiobook keeps playing. */
+    private fun goBack() { if (!screens.back()) moveTaskToBack(true) }
+
+    /** Back before Android 13; from 13 the callback above is called in its place (enableOnBackInvokedCallback). */
+    @Suppress("OVERRIDE_DEPRECATION")
+    @SuppressLint("GestureBackNavigation", "MissingSuperCall")
+    override fun onBackPressed() = goBack()
+
     /** The display size, font size and bold text the screens' sizes were worked out for. */
     private var sizedFor: Triple<Int, Float, Int>? = null
 
-    private fun sizesOf(c: Configuration) = Triple(c.densityDpi, c.fontScale, c.fontWeightAdjustment)
+    private fun sizesOf(c: Configuration) = Triple(c.densityDpi, c.fontScale, if (Build.VERSION.SDK_INT >= 31) c.fontWeightAdjustment else 0)
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)

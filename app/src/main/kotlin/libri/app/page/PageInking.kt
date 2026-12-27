@@ -3,13 +3,14 @@ package libri.app.page
 import android.graphics.RenderNode
 import android.os.SystemClock
 import libri.app.ink.neverDarkened
+import libri.app.platform.Device
 import libri.app.kit.Tokens
 import libri.app.page.PageView.Companion.AHEAD
 import libri.app.shell.CrashLog
 
 /* How a PageView's text is inked off the main thread, the shown page first, and faded in over clean text when late. */
 
-internal val PageView.inking: Boolean get() = !flat && previewText == null && ink.params != null && source?.inked == true
+internal val PageView.inking: Boolean get() = Device.inkAllowed && !flat && previewText == null && ink.params != null && source?.inked == true
 
 /** A kept page's ink key (look, content, view size); asked several times a frame, so cached on the slot. */
 internal fun PageView.inkKey(s: KeptPage): String {

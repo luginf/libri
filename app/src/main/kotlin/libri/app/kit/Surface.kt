@@ -11,13 +11,15 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import libri.app.platform.Device
 
 /**
  * Paints the one thing the whole look is made of: a rounded shape standing out of the surface or pressed into it. Every
  * key, card, well, pill and cover shadow comes from here. One runtime shader works the shadows out from the shape's
  * distance field (no offscreen picture, no blur pass), so a press is just `depth` going from +1 to -1. Where the shader
- * cannot run (software rendering crashes on runtime shaders, or a driver refuses it), plain shadow layers draw close to
+ * cannot run (Android before 13 has none, software rendering crashes on runtime shaders, or a driver refuses it), plain shadow layers draw close to
  * the same picture. Cost: kit views keep their picture in a layer of their own (Part), and a scrolling cell draws
  * [picture], made once per size and theme, never [draw].
  */
@@ -25,9 +27,10 @@ class Surface private constructor() {
     /** Why the shader does not run here, for Report a problem's report: null when it does. */
     var problem: String? = null
         private set
-    private val shader: RuntimeShader? =
-        if (Device.emulator) { problem = "the emulator"; null }
-        else try { RuntimeShader(SOURCE) } catch (e: RuntimeException) { problem = e.message ?: e.toString(); null }
+    private val shader: Shaded? =
+        if (Build.VERSION.SDK_INT < 33) { problem = "none before Android 13"; null }
+        else if (Device.emulator) { problem = "the emulator"; null }
+        else try { Shaded() } catch (e: RuntimeException) { problem = e.message ?: e.toString(); null }
     private val paint = Paint()
     private val plain = Plain()
 
@@ -89,28 +92,14 @@ class Surface private constructor() {
         val edgeLight = scaled(palette.edgeLight, st.rim)
         val edgeShade = scaled(palette.edgeShade, st.rim)
         val s = shader
-        if (s == null) {
+        if (s == null || Build.VERSION.SDK_INT < 33) {
             plain.draw(canvas, left, top, width, height, radius, radiusRight, lift, depthK, palette, density, hollow, blurK, dist, dark, light, edgeLight, edgeShade, dx, dy, edgeK)
             if (!hollow && outlined) outline(canvas, left, top, width, height, radius, radiusRight, palette, density, st)
             return
         }
-        s.setFloatUniform("origin", left, top)
-        s.setFloatUniform("size", width, height)
-        s.setFloatUniform("radius", radius)
-        s.setFloatUniform("radiusRight", radiusRight)
-        s.setFloatUniform("lift", lift)
-        s.setFloatUniform("depth", depthK)
-        s.setFloatUniform("edge", EDGE * density * edgeK)
-        s.setFloatUniform("dir", dx, dy)
-        s.setFloatUniform("hollow", if (hollow) 1f else 0f)
-        s.setFloatUniform("blurK", blurK)
-        s.setFloatUniform("distK", dist)
-        s.setColorUniform("base", palette.surface)
-        s.setColorUniform("dark", dark)
-        s.setColorUniform("light", light)
-        s.setColorUniform("edgeLight", edgeLight)
-        s.setColorUniform("edgeShade", edgeShade)
-        paint.shader = s
+        s.set(left, top, width, height, radius, radiusRight, lift, depthK, EDGE * density * edgeK, dx, dy, hollow, blurK, dist)
+        s.colors(palette.surface, dark, light, edgeLight, edgeShade)
+        paint.shader = s.shader
         val m = margin(lift)
         canvas.drawRect(left - m, top - m, left + width + m, top + height + m, paint)
         if (!hollow && outlined) outline(canvas, left, top, width, height, radius, radiusRight, palette, density, st)
@@ -178,6 +167,35 @@ class Surface private constructor() {
         drawShape(canvas, m.toFloat(), m.toFloat(), width.toFloat(), height.toFloat(), radius, radius, lift, 1f, palette, density, true)
         recording.endRecording()
         return Bitmap.createBitmap(recording)
+    }
+
+    /** The shader and its numbers. Apart, so Android before 13 never meets a class it does not have. */
+    @RequiresApi(33)
+    private class Shaded {
+        val shader = RuntimeShader(SOURCE)
+
+        fun set(left: Float, top: Float, width: Float, height: Float, radius: Float, radiusRight: Float, lift: Float, depth: Float, edge: Float, dx: Float, dy: Float,
+                hollow: Boolean, blurK: Float, dist: Float) {
+            shader.setFloatUniform("origin", left, top)
+            shader.setFloatUniform("size", width, height)
+            shader.setFloatUniform("radius", radius)
+            shader.setFloatUniform("radiusRight", radiusRight)
+            shader.setFloatUniform("lift", lift)
+            shader.setFloatUniform("depth", depth)
+            shader.setFloatUniform("edge", edge)
+            shader.setFloatUniform("dir", dx, dy)
+            shader.setFloatUniform("hollow", if (hollow) 1f else 0f)
+            shader.setFloatUniform("blurK", blurK)
+            shader.setFloatUniform("distK", dist)
+        }
+
+        fun colors(base: Int, dark: Int, light: Int, edgeLight: Int, edgeShade: Int) {
+            shader.setColorUniform("base", base)
+            shader.setColorUniform("dark", dark)
+            shader.setColorUniform("light", light)
+            shader.setColorUniform("edgeLight", edgeLight)
+            shader.setColorUniform("edgeShade", edgeShade)
+        }
     }
 
     /**

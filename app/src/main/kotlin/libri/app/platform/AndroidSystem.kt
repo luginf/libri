@@ -5,9 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.view.View
+import android.view.Window
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -21,10 +24,9 @@ import libri.core.platform.SystemControls
 class AndroidSystem(private val activity: () -> MainActivity?) : SystemControls {
     /** A hidden bar comes back over the page for a moment on a swipe from its edge, and goes again by itself. */
     override fun setBars(darkIcons: Boolean, hideNavigation: Boolean, hideStatus: Boolean, darkNavIcons: Boolean) {
-        val controller = activity()?.window?.insetsController ?: return
-        val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-        val nav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        controller.setSystemBarsAppearance((if (darkIcons) status else 0) or (if (darkNavIcons) nav else 0), status or nav)
+        val window = activity()?.window ?: return
+        val controller = window.insetsController ?: return
+        barIcons(window, darkIcons, darkNavIcons)
         controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         if (hideNavigation) controller.hide(WindowInsets.Type.navigationBars()) else controller.show(WindowInsets.Type.navigationBars())
         if (hideStatus) controller.hide(WindowInsets.Type.statusBars()) else controller.show(WindowInsets.Type.statusBars())
@@ -119,6 +121,22 @@ class AndroidSystem(private val activity: () -> MainActivity?) : SystemControls 
     }
 
     companion object {
+        /** Whether the icons of the status bar and of Android's strip are dark, for a light page under them. */
+        fun barIcons(window: Window, dark: Boolean, darkNav: Boolean) {
+            val status = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            val nav = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance((if (dark) status else 0) or (if (darkNav) nav else 0), status or nav)
+            // Android 11 can lose what was asked of the controller before the window's first frame: its older flags say it too.
+            if (Build.VERSION.SDK_INT < 31) legacyBarIcons(window.decorView, dark, darkNav)
+        }
+
+        @Suppress("DEPRECATION")
+        private fun legacyBarIcons(decor: View, dark: Boolean, darkNav: Boolean) {
+            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            decor.systemUiVisibility = (decor.systemUiVisibility and both.inv()) or
+                (if (dark) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0) or (if (darkNav) View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else 0)
+        }
+
         const val LAUNCH_PREFS = "libri-launch"
         const val LAUNCH_COLOR = "color"
 

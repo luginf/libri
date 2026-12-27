@@ -3,6 +3,7 @@ package libri.app.ink
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.Shader
+import androidx.annotation.RequiresApi
 import libri.engine.render.DisplayList
 import libri.engine.render.PageLines
 
@@ -22,6 +23,7 @@ object FootStrip {
         PageLines.of(list, top, scale)?.let { PageLetters(it, PageLines.caps(list, left, top, scale)) }
 
     /** The strip for a page `height` px tall; each row belongs to the nearest line (the gap between two split in half). */
+    @RequiresApi(33)
     fun shader(lines: FloatArray, height: Int): Shader? {
         val n = lines.size / 2
         if (n == 0 || height <= 0) return null

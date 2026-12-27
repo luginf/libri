@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
 import java.io.File
@@ -162,7 +163,8 @@ class Pairs(private val app: App) : Filling.Home {
     override fun watch(bell: () -> Unit): () -> Unit {
         val told = object : BroadcastReceiver() { override fun onReceive(context: Context, intent: Intent) = bell() }
         val what = IntentFilter(BatteryManager.ACTION_CHARGING).apply { addAction(BatteryManager.ACTION_DISCHARGING) }
-        app.registerReceiver(told, what, Context.RECEIVER_NOT_EXPORTED)
+        // The system's own broadcasts alone: before Android 13 there is no flag to say so.
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(told, what, Context.RECEIVER_NOT_EXPORTED) else app.registerReceiver(told, what)
         val warmth = PowerManager.OnThermalStatusChangedListener { bell() }
         power.addThermalStatusListener(warmth)
         return { app.unregisterReceiver(told); power.removeThermalStatusListener(warmth) }

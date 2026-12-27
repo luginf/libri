@@ -3,6 +3,7 @@ package libri.app.screens.library
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -13,6 +14,9 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EdgeEffect
 import android.widget.OverScroller
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import libri.app.kit.ClipFrame
 import libri.app.kit.PageFoot
 import libri.app.kit.Pull
@@ -20,9 +24,6 @@ import libri.app.kit.Tokens
 import libri.app.kit.showScrollBar
 import libri.core.paging.StillFit
 import libri.core.paging.StillPages
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * A grid (or, with one column, a list) that keeps only the visible cells alive and reuses them, for shelves of thousands
@@ -380,8 +381,8 @@ class ShelfGrid(context: Context) : ViewGroup(context), ClipFrame {
                         return true
                     }
                     val next = scroll + dy
-                    if (next < 0) top.onPullDistance(-next.toFloat() / height, event.x / width)
-                    else if (next > maxScroll()) bottom.onPullDistance((next - maxScroll()).toFloat() / height, 1f - event.x / width)
+                    if (next < 0) top.pull(-next.toFloat() / height, event.x / width)
+                    else if (next > maxScroll()) bottom.pull((next - maxScroll()).toFloat() / height, 1f - event.x / width)
                     scroll = next.coerceIn(0, maxScroll())
                     awakenScrollBars()
                     requestLayout()
@@ -510,3 +511,6 @@ private const val EMPTY_MOST = 10
 
 /** How long a page just shown with E-ink on gathers its covers before painting them, in ms. */
 private const val COVERS_HELD_MS = 300L
+
+/** A pull past the list's end: Android 12's call lets the stretch be pushed back, 11's glow only grows. */
+private fun EdgeEffect.pull(by: Float, across: Float) { if (Build.VERSION.SDK_INT >= 31) onPullDistance(by, across) else onPull(by, across) }

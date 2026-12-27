@@ -10,6 +10,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import libri.app.ink.Baker
 import libri.app.ink.neverDarkened
+import libri.app.ink.smooth
 import libri.core.reader.FoldCut
 import libri.engine.book.Work
 import kotlin.math.abs
@@ -496,7 +497,7 @@ internal class PageCurl(private val work: Work, private val redraw: () -> Unit) 
             // A failed still is not asked again.
             if (picture == null || asked[i] != stamp || keys[i] !== page) return@bake
             pictures[i] = picture
-            shaders[i] = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR }
+            shaders[i] = BitmapShader(picture, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).smooth()
             contents[i] = content
             stamps[i] = stamp
             colors[i] = color

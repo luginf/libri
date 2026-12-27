@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Shader
+import android.os.Build
 import android.os.SystemClock
 import libri.app.kit.Tokens
 import libri.app.platform.Device
@@ -78,7 +79,7 @@ class PaperPainter(private val work: Work) {
     private class Baked(val key: Key, val texture: Bitmap?, val veil: Bitmap?, val height: Height? = null, val back: Bitmap? = texture) {
         /** The back's texture to draw through a mesh (the Curl). */
         val mesh: BitmapShader? by lazy(LazyThreadSafetyMode.NONE) {
-            back?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { filterMode = BitmapShader.FILTER_MODE_LINEAR } }
+            back?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).smooth() }
         }
     }
 
@@ -420,3 +421,6 @@ class PaperPainter(private val work: Work) {
         fun darkColor(color: Int, fallback: Boolean): Boolean = if (Color.alpha(color) == 0) fallback else luminance(color) < 0.25
     }
 }
+
+/** Read between its pixels, whatever the paint says; before Android 13 the paint's own filter, on by default, does it. */
+internal fun BitmapShader.smooth(): BitmapShader = apply { if (Build.VERSION.SDK_INT >= 33) filterMode = BitmapShader.FILTER_MODE_LINEAR }

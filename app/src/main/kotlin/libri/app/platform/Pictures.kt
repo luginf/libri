@@ -7,13 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Rect
+import android.os.Build
 import android.util.LruCache
-import libri.app.shell.CrashLog
-import libri.app.shell.Threads
-import libri.core.reader.NightPicture
-import libri.core.reader.PictureKind
-import libri.core.reader.nightPicture
-import libri.core.reader.pictureKind
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -23,6 +18,12 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import libri.app.shell.CrashLog
+import libri.app.shell.Threads
+import libri.core.reader.NightPicture
+import libri.core.reader.PictureKind
+import libri.core.reader.nightPicture
+import libri.core.reader.pictureKind
 
 /**
  * Decodes pictures with the phone's own decoders, straight to the size they are shown at, as hardware bitmaps where the
@@ -62,7 +63,8 @@ class Pictures(private val threads: Threads, private val covers: File) {
      * one reads the whole picture again. Null when the region decoder does not read these bytes. Blocks.
      */
     fun region(bytes: ByteArray): Region? = try {
-        Region(BitmapRegionDecoder.newInstance(bytes, 0, bytes.size))
+        @Suppress("DEPRECATION") // the only call before Android 12
+        Region(if (Build.VERSION.SDK_INT >= 31) BitmapRegionDecoder.newInstance(bytes, 0, bytes.size) else BitmapRegionDecoder.newInstance(bytes, 0, bytes.size, false))
     } catch (e: IOException) {
         null
     } catch (e: OutOfMemoryError) {

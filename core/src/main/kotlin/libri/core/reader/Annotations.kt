@@ -5,7 +5,6 @@ import libri.core.model.Highlight
 import libri.core.platform.Storage
 import libri.core.util.Hash
 import libri.engine.place.Cfi
-import java.util.Arrays
 
 /*
  * Bookmarks and highlights of a book, kept in the `bookmarks` and `highlights` stores under `<bookId>:<id>`. Their
@@ -113,7 +112,7 @@ private fun orderOf(cfi: String): IntArray? {
 private fun inOrder(all: List<Highlight>): List<Highlight> {
     val at = HashMap<String, IntArray>()
     for (h in all) at[h.id] = orderOf(h.cfi) ?: return all.sortedWith { a, b -> byPosition(a.fraction, a.created, b.fraction, b.created) }
-    return all.sortedWith { a, b -> Arrays.compare(at[a.id], at[b.id]).let { if (it != 0) it else a.created.compareTo(b.created) } }
+    return all.sortedWith { a, b -> comparePlaces(at[a.id], at[b.id]).let { if (it != 0) it else a.created.compareTo(b.created) } }
 }
 
 /** The same place always gives the same id. */
@@ -156,4 +155,11 @@ class Annotations(private val storage: Storage, private val bookId: String) {
 fun bookmarkOnPage(bookmarks: List<Bookmark>, start: Double, end: Double): Bookmark? {
     val tolerance = 1e-6
     return bookmarks.find { it.fraction >= start - tolerance && it.fraction < maxOf(end, start + tolerance) }
+}
+
+/** Two places number by number, a shorter one that starts the longer first, none before any: Arrays.compare, which Android has from 13. */
+internal fun comparePlaces(a: IntArray?, b: IntArray?): Int {
+    if (a == null || b == null) return (if (a == null) 0 else 1) - (if (b == null) 0 else 1)
+    for (i in 0 until minOf(a.size, b.size)) if (a[i] != b[i]) return a[i].compareTo(b[i])
+    return a.size.compareTo(b.size)
 }
