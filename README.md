@@ -73,7 +73,7 @@ The app itself uses just two: Media3, to play audiobooks, and ML Kit, to transla
 
 ## Install
 
-Grab the APK from [Releases](../../releases) and open it on your phone. Android 11 or newer. The inks need Android 13; before that, text is drawn plain on its paper.
+Grab the APK from [Releases](../../releases) and open it on your phone. Android 11 or newer.
 
 ## Special thanks
 

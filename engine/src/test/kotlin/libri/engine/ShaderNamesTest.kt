@@ -42,6 +42,10 @@ class ShaderNamesTest {
         val checks = listOf(
             "the old inks" to (names(body(layer, "private fun configure(")) to ink),
             "the lab inks" to (names(body(layer, "private fun configureLab(")) to lab),
+            "the old inks' numbers" to (names(body(layer, "private fun numbers(")) to ink),
+            "the lab inks' numbers" to (names(body(layer, "private fun numbersLab(")) to lab),
+            "the old inks' drop caps" to (names(body(layer, "private fun setCaps(")) to ink),
+            "the lab inks' drop caps" to (names(body(layer, "private fun setCaps(")) to lab),
             // draw() sets these on either shader.
             "the old inks, in draw" to (names(body(layer, "fun draw(")) to ink),
             "the lab inks, in draw" to (names(body(layer, "fun draw(")) to lab),

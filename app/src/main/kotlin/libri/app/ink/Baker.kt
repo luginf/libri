@@ -44,6 +44,10 @@ internal object Baker {
     fun render(node: RenderNode, width: Int, height: Int): Bitmap? =
         if (width <= 0 || height <= 0) null else try { draw(node, width, height) } catch (e: Exception) { null }
 
+    /** `node`'s picture as pixels the processor can read, on the ink thread: what [InkGl] is given. Before Android 13 alone. */
+    fun pixels(node: RenderNode, width: Int, height: Int): Bitmap? =
+        if (width <= 0 || height <= 0) null else try { Api33.draw(node, width, height, read = true) } catch (e: Exception) { null }
+
     /**
      * A page's text drawn again at 1/`step`, on the ink thread, for the ink's "anything near" test: each pixel holds how
      * much of a `step` × `step` square the letters cover. The glyphs are drawn small rather than the picture shrunk, which
@@ -74,9 +78,37 @@ internal object Baker {
         return if (Build.VERSION.SDK_INT >= 34) Api34.renderText(node, width, height) else Api33.renderText(node, width, height)
     }
 
+    /**
+     * A page's text and its [coverage] as [pixels], in one drawing: before Android 13 a node is emptied once the renderer
+     * that drew it is let go, so it cannot be drawn for each.
+     */
+    fun textAndCoverage(text: RenderNode, width: Int, height: Int, step: Int): Pair<Bitmap, Bitmap>? {
+        if (width <= 0 || height <= 0) return null
+        val w = (width + step - 1) / step
+        val h = (height + step - 1) / step
+        val node = RenderNode("text and coverage").neverDarkened()
+        node.setPosition(0, 0, width, height + h)
+        val c = node.beginRecording(width, height + h)
+        try {
+            c.drawRenderNode(text)
+            c.translate(0f, height.toFloat())
+            c.clipRect(0, 0, w, h)
+            c.scale(1f / step, 1f / step)
+            c.drawRenderNode(text)
+        } finally {
+            node.endRecording()
+        }
+        val both = pixels(node, width, height + h) ?: return null
+        return Pair(Bitmap.createBitmap(both, 0, 0, width, height), Bitmap.createBitmap(both, 0, height, w, h)).also { both.recycle() }
+    }
+
     /** Frees the kept text buffer on the ink thread, after what is queued there. Any thread. */
     fun dropText(work: Work) = onInkThread(work) {
-        if (Build.VERSION.SDK_INT >= 34) Api34.dropText() else Api33.dropText()
+        when {
+            Build.VERSION.SDK_INT >= 34 -> Api34.dropText()
+            Build.VERSION.SDK_INT >= 33 -> Api33.dropText()
+            else -> InkGl.dropPictures()
+        }
     }
 
     /** On a background thread: draws `node` into a new buffer and waits for the graphics chip to finish it. */
@@ -137,14 +169,14 @@ internal object Baker {
             drawRenderer = null
         }
 
-        fun draw(node: RenderNode, width: Int, height: Int): Bitmap? {
+        fun draw(node: RenderNode, width: Int, height: Int, read: Boolean = false): Bitmap? {
             val reader = readerOf(width, height, 1)
             if (Build.VERSION.SDK_INT < 33) {
                 // Android 11 ends the app when a renderer's surface is taken away (setSurface(null)): one for each picture, let go whole.
                 val once = HardwareRenderer().apply { isOpaque = false }
                 try {
                     once.setSurface(reader.surface)
-                    return renderWith(once, reader, node, width, height, keepImage = false)
+                    return renderWith(once, reader, node, width, height, keepImage = false, read)
                 } finally {
                     once.destroy()
                     reader.close()
@@ -180,7 +212,7 @@ internal object Baker {
          * Draws `node` with `renderer` into `reader` and waits for the picture. With `keepImage` its image is kept in
          * [textImage] (the picture lives on it); else it is closed once the picture is made.
          */
-        private fun renderWith(renderer: HardwareRenderer, reader: ImageReader, node: RenderNode, width: Int, height: Int, keepImage: Boolean): Bitmap? {
+        private fun renderWith(renderer: HardwareRenderer, reader: ImageReader, node: RenderNode, width: Int, height: Int, keepImage: Boolean, read: Boolean = false): Bitmap? {
             val root = rootOf(node, width, height)
             try {
                 renderer.setContentRoot(root)
@@ -194,7 +226,7 @@ internal object Baker {
                     image = reader.acquireLatestImage()
                 }
                 val acquired = image ?: return null
-                if (Build.VERSION.SDK_INT < 33) return try { copied(acquired, width, height) } finally { acquired.close() }
+                if (Build.VERSION.SDK_INT < 33) return try { copied(acquired, width, height, read) } finally { acquired.close() }
                 var handed = false
                 try {
                     // An empty (invalid) SyncFence means the buffer is already ready; SyncFence.await returns false on one.
@@ -222,9 +254,9 @@ internal object Baker {
 
     /**
      * Before Android 13 an image does not say when the chip is done with it, so a buffer shown as it is could be half
-     * drawn. Its pixels are read instead, which waits for that, into a picture of their own.
+     * drawn. Its pixels are read instead, which waits for that, into a picture of their own; with `read` one that stays readable.
      */
-    private fun copied(image: Image, width: Int, height: Int): Bitmap {
+    private fun copied(image: Image, width: Int, height: Int, read: Boolean): Bitmap {
         val plane = image.planes[0]
         val from = plane.buffer
         val row = ByteArray(width * 4)
@@ -236,6 +268,7 @@ internal object Baker {
         }
         packed.rewind()
         val picture = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(packed) }
+        if (read) return picture
         val hardware = picture.copy(Bitmap.Config.HARDWARE, false) ?: return picture
         picture.recycle()
         return hardware

@@ -31,7 +31,6 @@ import libri.app.kit.Wheel
 import libri.app.kit.WideKey
 import libri.app.kit.cardTitle
 import libri.app.kit.group
-import libri.app.platform.Device
 import libri.app.shell.App
 import libri.app.shell.MainActivity
 import libri.app.shell.Sheet
@@ -155,7 +154,7 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         page.addView(pair(context, groupKey(context, Strings.Reader.SPACING, SPACING, Icon.Spacing), groupKey(context, Strings.Reader.PAGE_GROUP, PAGE, Icon.PageText)),
             gap(context, 12f))
         // The fonts beyond the wheel are in Settings › Fonts.
-        page.addView(pair(context, groupKey(context, paperName, COLOR, Icon.InkPaper), groupKey(context, Strings.Reader.NAVIGATION, TURNING, Icon.Turning)),
+        page.addView(pair(context, groupKey(context, Strings.Reader.PAPER_AND_INK, COLOR, Icon.InkPaper), groupKey(context, Strings.Reader.NAVIGATION, TURNING, Icon.Turning)),
             gap(context, 10f))
         return page
     }
@@ -219,11 +218,8 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
         }
         halves.layoutParams = LinearLayout.LayoutParams(Tokens.dp(context, 112f), ViewGroup.LayoutParams.WRAP_CONTENT)
         fillColors(context, rest)
-        return under(context, paperName, rest, halves)
+        return under(context, Strings.Reader.PAPER_AND_INK, rest, halves)
     }
-
-    /** The group's name: Paper alone where no ink can run (Android before 13). */
-    private val paperName = if (Device.shaders) Strings.Reader.PAPER_AND_INK else Strings.Reader.PAPER
 
     /** Which color's bars are open under the keys: the paper (0), the text (1), or none (-1). */
     private var picked = -1
@@ -295,33 +291,26 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
             addView(cardTitle(context, name))
             addView(wheel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        val paperPart = named(Strings.Reader.PAPER, paperWheel)
-        part.addView(if (Device.shaders) pair(context, named(Strings.Reader.INK, inkWheel), paperPart) else cell(context, paperPart), gap(context, 4f))
+        part.addView(pair(context, named(Strings.Reader.INK, inkWheel), named(Strings.Reader.PAPER, paperWheel)), gap(context, 4f))
 
-        // The ink's strength (grayed out with no ink, left out where none can run), the paper's size and its edges, in one row of numbers.
+        // The ink's strength (grayed out with no ink), the paper's size and its edges, in one row of numbers.
         fun theme() = halfTheme(app.settings, night)
         fun clean() = theme().ink == "none"
         fun bare() = theme().paper == "none"
-        val shownKeys = listOf(RangeKey.INK_STRENGTH to Strings.Reader.INK, RangeKey.PAPER_SCALE to Strings.Reader.PAPER, RangeKey.VIGNETTE to Strings.Reader.EDGES)
-            .filter { (key, _) -> Device.shaders || key != RangeKey.INK_STRENGTH }
-        val keys = shownKeys.map { it.first }
-        val inkAt = keys.indexOf(RangeKey.INK_STRENGTH)
-        val paperAt = keys.indexOf(RangeKey.PAPER_SCALE)
-        val edgesAt = keys.indexOf(RangeKey.VIGNETTE)
+        val keys = listOf(RangeKey.INK_STRENGTH, RangeKey.PAPER_SCALE, RangeKey.VIGNETTE)
         fun valueOf(i: Int): Double = theme().let { t ->
-            when (i) { inkAt -> t.inkStrength; paperAt -> t.paperScale; else -> t.vignette }.toDouble()
+            when (i) { 0 -> t.inkStrength; 1 -> t.paperScale; else -> t.vignette }.toDouble()
         }
-        val numbers = NumberRow(context, shownKeys.map { it.second }).apply { square() }
+        val numbers = NumberRow(context, listOf(Strings.Reader.INK, Strings.Reader.PAPER, Strings.Reader.EDGES)).apply { square() }
         fun showNumbers() { numbers.values = keys.indices.map { formatSetting(keys[it], valueOf(it)) } }
         showNumbers()
         // A number with nothing to change is grayed out, and the selection moves off it.
-        fun firstOn() = when { !bare() -> paperAt; inkAt >= 0 && !clean() -> inkAt; else -> edgesAt }
         fun enableNumbers() {
-            if (inkAt >= 0) numbers.enable(inkAt, !clean())
-            numbers.enable(paperAt, !bare())
-            if ((numbers.selected == inkAt && clean()) || (numbers.selected == paperAt && bare())) numbers.selected = firstOn()
+            numbers.enable(0, !clean())
+            numbers.enable(1, !bare())
+            if ((numbers.selected == 0 && clean()) || (numbers.selected == 1 && bare())) numbers.selected = when { !bare() -> 1; !clean() -> 0; else -> 2 }
         }
-        numbers.selected = firstOn()
+        numbers.selected = when { !bare() -> 1; !clean() -> 0; else -> 2 }
         enableNumbers()
         inkPicked = ::enableNumbers
         paperPicked = ::enableNumbers
@@ -329,8 +318,8 @@ class ReadingSheet(private val screen: ReaderScreen, private val startPage: Int,
             val range = RANGES.getValue(keys[i])
             val v = snap(keys[i], (valueOf(i) + way * range.step).coerceIn(range.min, range.max)).toInt()
             change(when (i) {
-                inkAt -> withHalfLook(app.settings, night, inkStrength = v)
-                paperAt -> withHalfLook(app.settings, night, paperScale = v)
+                0 -> withHalfLook(app.settings, night, inkStrength = v)
+                1 -> withHalfLook(app.settings, night, paperScale = v)
                 else -> withHalfLook(app.settings, night, vignette = v)
             })
             showNumbers()

@@ -23,8 +23,7 @@ object FootStrip {
         PageLines.of(list, top, scale)?.let { PageLetters(it, PageLines.caps(list, left, top, scale)) }
 
     /** The strip for a page `height` px tall; each row belongs to the nearest line (the gap between two split in half). */
-    @RequiresApi(33)
-    fun shader(lines: FloatArray, height: Int): Shader? {
+    fun picture(lines: FloatArray, height: Int): Bitmap? {
         val n = lines.size / 2
         if (n == 0 || height <= 0) return null
         val px = IntArray(height)
@@ -40,8 +39,13 @@ object FootStrip {
                 px[y] = (0xFF shl 24) or (v shl 16) or (number shl 8)
             }
         }
-        // Read pixel for pixel, never blended between rows.
-        return BitmapShader(Bitmap.createBitmap(px, 1, height, Bitmap.Config.ARGB_8888), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        return Bitmap.createBitmap(px, 1, height, Bitmap.Config.ARGB_8888)
+    }
+
+    /** [picture] for the shader, read pixel for pixel, never blended between rows. */
+    @RequiresApi(33)
+    fun shader(lines: FloatArray, height: Int): Shader? = picture(lines, height)?.let {
+        BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
             .apply { filterMode = BitmapShader.FILTER_MODE_NEAREST }
     }
 }

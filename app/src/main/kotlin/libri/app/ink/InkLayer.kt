@@ -26,7 +26,7 @@ import kotlin.math.ceil
 /**
  * The ink for a page's text. Each page is baked once, off the main thread, into a page-sized picture in two steps: the
  * text alone, then the ink shader over it. The page view draws and turns that picture; no shader runs per frame. Clean
- * ink has no shader. A seed per page keeps pages from sharing specks.
+ * ink has no shader. Before Android 13 OpenGL runs the same shader (InkGl). A seed per page keeps pages from sharing specks.
  */
 class InkLayer(private val work: Work) {
     var params: InkParams? = null
@@ -82,7 +82,14 @@ class InkLayer(private val work: Work) {
                 work.main { skipped() }
                 return@onInkThread
             }
-            val foot = if (Build.VERSION.SDK_INT >= 33 && lab != null && marks != null) FootStrip.shader(marks.lines, height) else null
+            if (Build.VERSION.SDK_INT < 33) {
+                val picture = inkedByGl(text, width, height, p, page, given, marks)?.takeUnless { made ->
+                    check && Baker.blank(made).also { if (it) CrashLog.step("ink came back blank") }
+                }
+                work.main { done(picture) }
+                return@onInkThread
+            }
+            val foot = if (lab != null && marks != null) FootStrip.shader(marks.lines, height) else null
             val t0 = SystemClock.uptimeMillis()
             val letters = Baker.renderText(text, width, height)
             var picture: Bitmap? = null
@@ -161,7 +168,7 @@ class InkLayer(private val work: Work) {
                 val s = if (l != null) configureLab(p, l, page, letters, sheet ?: NO_SHEET, foot) else configure(p, page, letters, sheet ?: NO_SHEET)
                 s.setInputShader("coverage", cover?.let { linear(it) } ?: everywhere())
                 s.setFloatUniform("coverStep", step)
-                setCaps(s, caps)
+                setCaps(Runtime(s), caps)
                 s
             } catch (e: RuntimeException) {
                 // The lab inks have a shader of their own: when the phone will not take it, they alone are drawn clean.
@@ -175,17 +182,74 @@ class InkLayer(private val work: Work) {
             return true
         }
 
-        /** The drop caps' boxes and sizes (PageLines.caps); the rest of the shader's places are empty boxes. */
+        /**
+         * [draw] before Android 13, through OpenGL, on the ink thread: the page's text and what the ink reads as plain
+         * pictures, then the same shader. Null when the phone will not take it.
+         */
+        private fun inkedByGl(text: RenderNode, width: Int, height: Int, p: InkParams, page: Int, given: Sheet?, marks: PageLetters?): Bitmap? {
+            val l = p.lab
+            if (l != null && Device.labInkBroken) return null
+            val sheet = given ?: NO_SHEET
+            val t0 = SystemClock.uptimeMillis()
+            val step = ceil(reachOf(p, sheet.thirst)).toInt().coerceAtLeast(1)
+            val (letters, cover) = Baker.textAndCoverage(text, width, height, step) ?: return null
+            val t1 = SystemClock.uptimeMillis()
+            val foot = if (l != null && marks != null) FootStrip.picture(marks.lines, height) else null
+            return try {
+                val inputs = HashMap<String, InkGl.Input>()
+                inputs["content"] = InkGl.Input(letters)
+                inputs["coverage"] = InkGl.Input(cover)
+                inputs["relief"] = reliefOf(sheet, width, height)
+                if (l != null) inputs["footStrip"] = InkGl.Input(foot ?: dot(LEVEL), linear = false)
+                InkGl.draw(if (l != null) Shaders.LAB else Shaders.INK, width, height, inputs) { s ->
+                    if (l != null) numbersLab(s, p, l, page, sheet, foot != null) else numbers(s, p, page, sheet)
+                    s.setFloatUniform("coverStep", step.toFloat())
+                    setCaps(s, marks?.caps)
+                }.also { FirstBakes.page(t1 - t0, 0, SystemClock.uptimeMillis() - t1) }
+            } catch (e: RuntimeException) {
+                if (l != null) Device.labInkBroken = true else Device.inkBroken = true
+                Log.e("Libri", "OpenGL did not take the ink${if (l != null) " (the lab inks)" else ""}: ${e.message}")
+                CrashLog.step("ink refused by OpenGL: ${e.message?.take(200)}")
+                null
+            } finally {
+                letters.recycle()
+                cover.recycle()
+                foot?.recycle()
+            }
+        }
+
+        /** The paper's height drawn over a page's area, once per sheet and page size: every page lies on it the same way. */
+        private fun reliefOf(sheet: Sheet, width: Int, height: Int): InkGl.Input {
+            val shader = sheet.height ?: return InkGl.Input(dot(LEVEL), key = "level")
+            val key = "${sheet.key}/$width/$height"
+            if (InkGl.has("relief", key)) return InkGl.Input(dot(LEVEL), key = key)
+            val node = RenderNode("relief").neverDarkened()
+            node.setPosition(0, 0, width, height)
+            val c = node.beginRecording(width, height)
+            try { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }) } finally { node.endRecording() }
+            return Baker.pixels(node, width, height)?.let { InkGl.Input(it, key = key) } ?: InkGl.Input(dot(LEVEL), key = "level")
+        }
+
+        /** One pixel of a color, read the same everywhere. */
+        private fun dot(color: Int): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
+
+        /** An AGSL shader's numbers. */
         @RequiresApi(33)
-        private fun setCaps(s: RuntimeShader, caps: FloatArray?) {
+        private class Runtime(val shader: RuntimeShader) : InkNumbers {
+            override fun setFloatUniform(name: String, vararg v: Float) = shader.setFloatUniform(name, v)
+            override fun setColorUniform(name: String, color: Int) = shader.setColorUniform(name, color)
+        }
+
+        /** The drop caps' boxes and sizes (PageLines.caps); the rest of the shader's places are empty boxes. */
+        private fun setCaps(s: InkNumbers, caps: FloatArray?) {
             val boxes = FloatArray(PageLines.MOST_CAPS * 4)
             val sizes = FloatArray(PageLines.MOST_CAPS) { 1f }
             for (i in 0 until (caps?.size ?: 0) / PageLines.CAP_NUMBERS) {
                 caps!!.copyInto(boxes, i * 4, i * PageLines.CAP_NUMBERS, i * PageLines.CAP_NUMBERS + 4)
                 sizes[i] = caps[i * PageLines.CAP_NUMBERS + 4].coerceIn(1f, MOST_CAP)
             }
-            s.setFloatUniform("capBox", boxes)
-            s.setFloatUniform("capSize", sizes)
+            s.setFloatUniform("capBox", *boxes)
+            s.setFloatUniform("capSize", *sizes)
         }
 
         private fun linear(b: Bitmap) = BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).smooth()
@@ -201,6 +265,14 @@ class InkLayer(private val work: Work) {
         @RequiresApi(33)
         private fun configure(p: InkParams, page: Int, letters: Bitmap, sheet: Sheet): RuntimeShader {
             val s = shader ?: RuntimeShader(Shaders.INK).also { shader = it }
+            numbers(Runtime(s), p, page, sheet)
+            s.setInputShader("content", linear(letters))
+            s.setInputShader("relief", sheet.height ?: level())
+            return s
+        }
+
+        /** A filter ink's numbers for this page, in device px. */
+        private fun numbers(s: InkNumbers, p: InkParams, page: Int, sheet: Sheet) {
             s.setColorUniform("inkColor", if (p.text == 0) 0 else p.text or (0xFF shl 24))
             val f = p.fine
             fun pair(v: List<Double>) = Pair(v[0].toFloat(), v.getOrElse(1) { v[0] }.toFloat())
@@ -233,9 +305,6 @@ class InkLayer(private val work: Work) {
             s.setFloatUniform("tooth", sheet.tooth)
             s.setFloatUniform("grip", f.grip.toFloat())
             s.setFloatUniform("paperGrain", sheet.grain)
-            s.setInputShader("content", linear(letters))
-            s.setInputShader("relief", sheet.height ?: level())
-            return s
         }
 
         private var lab: RuntimeShader? = null
@@ -245,13 +314,23 @@ class InkLayer(private val work: Work) {
         /** The height of a paper that has none: flat, 0.5 everywhere. */
         private var flat: Shader? = null
         private fun level(): Shader = flat
-            ?: BitmapShader(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(128, 128, 128)) }, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            ?: BitmapShader(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(LEVEL) }, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
                 .also { flat = it }
+        private const val LEVEL = 0xFF808080.toInt()
 
-        /** The shader for a lab ink, its numbers in device px for this page. */
+        /** The shader for a lab ink. */
         @RequiresApi(33)
         private fun configureLab(p: InkParams, l: LabInk, page: Int, letters: Bitmap, sheet: Sheet, foot: Shader?): RuntimeShader {
             val s = lab ?: RuntimeShader(Shaders.LAB).also { lab = it }
+            numbersLab(Runtime(s), p, l, page, sheet, foot != null)
+            s.setInputShader("content", linear(letters))
+            s.setInputShader("relief", sheet.height ?: level())
+            s.setInputShader("footStrip", foot ?: level())
+            return s
+        }
+
+        /** A lab ink's numbers for this page, in device px; `lines` when the page's lines are known (FootStrip). */
+        private fun numbersLab(s: InkNumbers, p: InkParams, l: LabInk, page: Int, sheet: Sheet, lines: Boolean) {
             s.setColorUniform("inkColor", if (p.text == 0) 0 else p.text or (0xFF shl 24))
             // Device pixels per lab pixel: the lab's lengths are CSS px at a type size of 17.
             val u = p.fontPx / LAB_TYPE
@@ -285,7 +364,7 @@ class InkLayer(private val work: Work) {
                 s.setFloatUniform("bleed", 0f)
                 s.setFloatUniform("dent", 0f)
             }
-            s.setFloatUniform("foot", if (foot != null) l.foot.toFloat() else 0f)
+            s.setFloatUniform("foot", if (lines) l.foot.toFloat() else 0f)
             // Kept inside the letters, so on a true black page too.
             s.setFloatUniform("carved", l.carved.toFloat())
             // Which alpha curve: the text paler than the page or darker; the ratio of their luminances.
@@ -302,10 +381,6 @@ class InkLayer(private val work: Work) {
             s.setFloatUniform("opacity", p.opacity.coerceIn(0f, 1f))
             // Never under 4.5:1: the least alpha the text needs over the page, before the theme's text opacity.
             s.setFloatUniform("least", (leastAlpha(p.text, p.page) / p.opacity.coerceIn(0.01f, 1f)).coerceAtMost(1f))
-            s.setInputShader("content", linear(letters))
-            s.setInputShader("relief", sheet.height ?: level())
-            s.setInputShader("footStrip", foot ?: level())
-            return s
         }
 
         /**
