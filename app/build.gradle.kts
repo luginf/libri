@@ -53,9 +53,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Phones only, as the old app's release builds (ML Kit's native libraries for the other three ABIs are
-            // 50 MB more). Debug builds keep every ABI for the emulator; -Pabis=x86_64 makes a release build for it.
-            ndk { abiFilters += ((project.findProperty("abis") as String?) ?: "arm64-v8a").split(',') }
+            // Phones and e-readers: some of these run a 32-bit Android on a 64-bit chip (the Meebook M6), and refuse an APK
+            // with no armeabi-v7a in it. ML Kit's native libraries for it are some 12 MB more. Debug builds keep every ABI for
+            // the emulator; -Pabis=x86_64 makes a release build for it.
+            ndk { abiFilters += ((project.findProperty("abis") as String?) ?: "arm64-v8a,armeabi-v7a").split(',') }
         }
         debug {
             applicationIdSuffix = ".debug"
@@ -81,7 +82,7 @@ android {
     // ML Kit (CONTRIBUTING.md, rule 3), so not AppCompat's (nor its drawable loader), and not core-ktx's shorthands either
     // (UseKtx asks for that library).
     // Every view is made in code, never from XML, so none needs the constructors XML would call (ViewConstructor). A
-    // release is for phones (arm64-v8a), not ChromeOS's x86_64 (ChromeOsAbiSupport).
+    // release is for phones and e-readers (ARM), not ChromeOS's x86_64 (ChromeOsAbiSupport).
     lint {
         disable += listOf("AppCompatCustomView", "UseCompatLoadingForDrawables", "UseKtx", "ViewConstructor", "ChromeOsAbiSupport")
         // A call newer than Android 11 (minSdk) with no check stops the release build: it would end Libri on 11 to 14
